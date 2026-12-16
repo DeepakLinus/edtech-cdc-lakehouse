@@ -1,5 +1,7 @@
-# edtech-cdc-lakehouse
+# Edtech-cdc-lakehouse
 Real-time CDC pipeline: Postgres → Debezium → Kafka → Spark Streaming → Apache Iceberg, with dbt + Airflow. Synthetic edtech data.
+
+
 # Real-time CDC Lakehouse
 
 A change-data-capture pipeline that streams row-level changes (inserts, updates, deletes) from Postgres into Apache Iceberg tables, with correct handling of duplicates, late events and schema changes.
