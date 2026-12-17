@@ -24,6 +24,35 @@ Generator (Faker) -> Postgres -> Debezium -> Kafka -> Spark Structured Streaming
                                                        Airflow
 ```
 
+```mermaid
+flowchart LR
+    subgraph SRC["Source"]
+        GEN["Faker generator"] --> PG[("Postgres<br/>wal_level=logical")]
+    end
+    subgraph STR["Streaming"]
+        PG -->|WAL| DBZ["Debezium<br/>(Kafka Connect)"]
+        DBZ --> K["Kafka / Redpanda<br/>topic per table"]
+    end
+    subgraph LH["Lakehouse: Iceberg on MinIO"]
+        K --> SP["Spark Structured<br/>Streaming"]
+        SP -->|append| BR[("Bronze<br/>raw CDC events")]
+        SP -->|"foreachBatch MERGE"| SI[("Silver<br/>current state")]
+        SI --> DBT["dbt + Trino"]
+        DBT --> GO[("Gold<br/>funnel, revenue,<br/>counsellor performance")]
+    end
+    AF["Airflow"] -.->|hourly build| DBT
+    AF -.->|maintenance + reconciliation| SI
+```
+
+| Layer | Component | Role |
+|---|---|---|
+| Source | Postgres | Lead-funnel OLTP tables (synthetic) |
+| Capture | Debezium | Reads WAL, emits before/after/op/lsn |
+| Transport | Kafka/Redpanda | Durable, replayable event log |
+| Bronze | Iceberg | Every CDC event, append-only |
+| Silver | Iceberg | Latest state; updates applied only if incoming lsn is newer |
+| Gold | dbt | SCD2 history and funnel marts |
+
 ## Design decisions
 
 - **Log-based CDC (Debezium) over polling:** captures deletes and intermediate updates without extra load on the source tables.
