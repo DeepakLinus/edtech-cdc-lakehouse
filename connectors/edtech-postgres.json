@@ -1,0 +1,22 @@
+{
+  "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+  "tasks.max": "1",
+  "database.hostname": "postgres",
+  "database.port": "5432",
+  "database.user": "edtech",
+  "database.password": "edtech",
+  "database.dbname": "edtech",
+  "topic.prefix": "edtech",
+  "schema.include.list": "public",
+  "plugin.name": "pgoutput",
+  "slot.name": "edtech_slot",
+  "publication.name": "edtech_pub",
+  "publication.autocreate.mode": "filtered",
+  "snapshot.mode": "initial",
+  "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "key.converter.schemas.enable": "false",
+  "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "value.converter.schemas.enable": "false",
+  "topic.creation.default.replication.factor": "1",
+  "topic.creation.default.partitions": "3"
+}
