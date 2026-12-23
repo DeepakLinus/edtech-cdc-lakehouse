@@ -73,3 +73,5 @@ services:
 volumes:
   pgdata:
   redpanda:
+include:
+  - docker-compose.lake.yml
