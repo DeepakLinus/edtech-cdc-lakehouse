@@ -1,0 +1,29 @@
+version: 2
+sources:
+  - name: bronze
+    database: lake
+    schema: bronze
+    tables:
+      - name: cdc_events
+        config:
+          loaded_at_field: ingested_at
+          freshness:
+            warn_after: {count: 24, period: hour}
+  - name: silver
+    database: lake
+    schema: silver
+    tables:
+      - name: leads
+        columns:
+          - name: lead_id
+            data_tests: [unique, not_null]
+      - name: counsellors
+      - name: courses
+      - name: enrollments
+      - name: payments
+        columns:
+          - name: status
+            data_tests:
+              - accepted_values:
+                  arguments:
+                    values: [success, refunded]

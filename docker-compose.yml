@@ -75,3 +75,4 @@ volumes:
   redpanda:
 include:
   - docker-compose.lake.yml
+  - docker-compose.query.yml

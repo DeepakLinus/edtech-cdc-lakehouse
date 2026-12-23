@@ -1,0 +1,9 @@
+services:
+  trino:
+    image: trinodb/trino:484
+    profiles: ["query"]
+    mem_limit: 2500m
+    ports:
+      - "8085:8080"
+    volumes:
+      - ./trino/catalog:/etc/trino/catalog

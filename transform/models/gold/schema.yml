@@ -1,0 +1,30 @@
+version: 2
+models:
+  - name: dim_lead_status_history
+    columns:
+      - name: lead_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: source('silver', 'leads')
+                field: lead_id
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [new, contacted, demo_booked, demo_done, enrolled, lost]
+      - name: valid_from
+        data_tests: [not_null]
+  - name: fct_daily_funnel
+    columns:
+      - name: activity_date
+        data_tests: [unique, not_null]
+  - name: fct_revenue_by_course
+    columns:
+      - name: course_id
+        data_tests: [unique, not_null]
+  - name: fct_counsellor_performance
+    columns:
+      - name: counsellor_id
+        data_tests: [unique, not_null]
