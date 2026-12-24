@@ -1,77 +1,91 @@
-# Edtech-cdc-lakehouse
-Real-time CDC pipeline: Postgres → Debezium → Kafka → Spark Streaming → Apache Iceberg, with dbt + Airflow. Synthetic edtech data.
+# CDC Lakehouse
 
+[![CI](https://github.com/DeepakLinus/edtech-cdc-lakehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/DeepakLinus/edtech-cdc-lakehouse/actions/workflows/ci.yml)
 
-# Real-time CDC Lakehouse
-
-A change-data-capture pipeline that streams row-level changes (inserts, updates, deletes) from Postgres into Apache Iceberg tables, with correct handling of duplicates, late events and schema changes.
+Streams every insert, update and delete from a Postgres CRM database into Apache Iceberg,
+and builds tested reporting tables on top. All data is synthetic.
 
 ## Problem
 
-Analytics on top of an operational database usually means either querying production directly or waiting for a nightly batch dump. This project captures changes as they happen and keeps a lakehouse in sync, while keeping history (not just the latest state) available for reporting.
-
-The domain is a simulated edtech lead funnel (lead → contacted → demo booked → demo done → enrolled / lost, plus payments and refunds). **All data is synthetic**, generated with Faker. No proprietary data is used.
+Polling a source database misses deletes and the status changes between two polls. Reports
+built on it cannot show how a lead moved through the funnel. This project captures each
+change from the Postgres write-ahead log, keeps the full history, and only publishes
+reporting tables when they match the source.
 
 ## Architecture
 
 ```
-Generator (Faker) -> Postgres -> Debezium -> Kafka -> Spark Structured Streaming
-                                                           |
-                                          Iceberg on MinIO (Bronze -> Silver)
-                                                           |
-                                                 dbt + Trino (Gold)
-                                                           |
-                                                       Airflow
+generator -> Postgres -> Debezium -> Kafka (Redpanda)
+                                        |
+                                        v
+                         Spark Structured Streaming
+                                        |
+             Bronze: every change event, raw JSON, append only
+                                        |
+             Silver: current state per record (MERGE by LSN)
+                                        |
+                 reconcile: every row compared with Postgres
+                                        |
+             Gold: dbt models on Trino (SCD Type 2, facts)
+
+Storage: Apache Iceberg on MinIO     Orchestration: Airflow
 ```
 
-```mermaid
-flowchart LR
-    subgraph SRC["Source"]
-        GEN["Faker generator"] --> PG[("Postgres<br/>wal_level=logical")]
-    end
-    subgraph STR["Streaming"]
-        PG -->|WAL| DBZ["Debezium<br/>(Kafka Connect)"]
-        DBZ --> K["Kafka / Redpanda<br/>topic per table"]
-    end
-    subgraph LH["Lakehouse: Iceberg on MinIO"]
-        K --> SP["Spark Structured<br/>Streaming"]
-        SP -->|append| BR[("Bronze<br/>raw CDC events")]
-        SP -->|"foreachBatch MERGE"| SI[("Silver<br/>current state")]
-        SI --> DBT["dbt + Trino"]
-        DBT --> GO[("Gold<br/>funnel, revenue,<br/>counsellor performance")]
-    end
-    AF["Airflow"] -.->|hourly build| DBT
-    AF -.->|maintenance + reconciliation| SI
-```
+## Results
 
-| Layer | Component | Role |
-|---|---|---|
-| Source | Postgres | Lead-funnel OLTP tables (synthetic) |
-| Capture | Debezium | Reads WAL, emits before/after/op/lsn |
-| Transport | Kafka/Redpanda | Durable, replayable event log |
-| Bronze | Iceberg | Every CDC event, append-only |
-| Silver | Iceberg | Latest state; updates applied only if incoming lsn is newer |
-| Gold | dbt | SCD2 history and funnel marts |
+| Measurement | Result |
+|---|---|
+| Postgres commit to readable in Bronze | p50 6.3 s, p95 8.7 s |
+| Catch-up of 15,778 events through Bronze and Silver | 88 s |
+| Recovery after killing a job mid-batch | every row matches Postgres |
+
+Measured on a 2-core Codespace. Details and failure tests: [docs/results.md](docs/results.md)
 
 ## Design decisions
 
-- **Log-based CDC (Debezium) over polling:** captures deletes and intermediate updates without extra load on the source tables.
-- **Bronze:** append-only raw CDC events, partitioned by date.
-- **Silver:** `MERGE INTO` via `foreachBatch`. Events are deduplicated per batch by latest LSN, and an update is applied only if the incoming LSN is newer than the stored one. `op = d` deletes the row.
-- **Gold:** dbt models on Trino, including an SCD Type 2 lead status history, daily funnel, revenue by course and counsellor performance.
-- **Iceberg** for ACID merges, schema evolution and time travel.
-- **Data quality:** dbt tests (unique, not_null, relationships, accepted_values, freshness) and a daily reconciliation of Postgres row counts against Silver.
-- **Table maintenance:** scheduled Iceberg compaction (`rewrite_data_files`) and snapshot expiry.
+- **Raw JSON in Bronze.** A schema change cannot break ingestion, and Silver can be rebuilt.
+- **Order by LSN, not by time.** An event only updates a row if its log position is newer, so
+  duplicates and late events are safe.
+- **Soft deletes in Silver.** Removing the row would let a late update bring it back.
+- **Compare values, not counts.** Five corrupted rows kept the same row count and were still caught.
+- **History from Bronze, current state from Silver.** A dbt test checks that the two agree.
+- **Money in integer paise**, and reporting days in IST.
 
-## Failure scenarios
+## Run it
 
-The pipeline is designed to stay correct under:
+Needs Docker, Python 3 and about 8 GB of RAM.
 
-- Job kill and restart (no duplicate rows, recovered from checkpoint)
-- Late and out-of-order events
-- Source schema change (`ALTER TABLE ADD COLUMN`)
-- Hard deletes on the source
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt uv
+uv venv --python 3.12 .venv-dbt
+uv pip install --python .venv-dbt/bin/python -r transform/requirements.txt
+uv venv --python 3.12 .venv-airflow
+uv pip install --python .venv-airflow/bin/python -r requirements-airflow.txt \
+  --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.4.1/constraints-3.12.txt"
 
-## Tech stack
+docker compose up -d --wait
+python scripts/create_bucket.py
+python generator/generate.py --rate 20 --max-actions 300
+python scripts/register_connector.py
 
-Postgres, Debezium, Kafka (Redpanda on low-RAM machines), Spark 3.5 Structured Streaming, Apache Iceberg, MinIO, Trino, dbt, Airflow, Docker Compose, pytest, GitHub Actions
+source scripts/airflow_env.sh
+af db migrate
+af dags reserialize
+af dags test lakehouse_pipeline
+```
+
+Stop everything with `docker compose --profile query down`.
+
+## Tests
+
+- `bash scripts/test.sh` runs the Silver unit tests inside the Spark image the jobs use.
+- `dbt build` runs 14 data tests on every pipeline run.
+- CI runs lint, unit tests, `dbt parse` and a DAG import check on every push.
+
+## Limits
+
+- Gold refreshes hourly; only Bronze has a live streaming mode.
+- Leads that existed before CDC started have no earlier status history.
+- Reconciliation compares with the live database, so it expects no writes during a run.
+- Gold tables are fully rebuilt each run, which is fine at this size but not at scale.

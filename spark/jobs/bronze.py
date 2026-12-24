@@ -1,8 +1,15 @@
 """Append every Debezium change event from Kafka to one Iceberg Bronze table."""
+import argparse
+
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
 TABLE = "lake.bronze.cdc_events"
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--every", type=int, help="keep streaming, one batch every N seconds")
+every = parser.parse_args().every
+trigger = {"processingTime": f"{every} seconds"} if every else {"availableNow": True}
 
 spark = SparkSession.builder.appName("bronze").getOrCreate()
 spark.sparkContext.setLogLevel("WARN")
@@ -54,7 +61,7 @@ query = (
     .outputMode("append")
     .option("checkpointLocation", "/checkpoints/bronze_cdc_events")
     .option("fanout-enabled", "true")
-    .trigger(availableNow=True)
+    .trigger(**trigger)
     .toTable(TABLE)
 )
 query.awaitTermination()
