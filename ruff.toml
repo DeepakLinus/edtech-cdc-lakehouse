@@ -1,0 +1,5 @@
+line-length = 100
+src = ["spark/jobs"]
+
+[lint]
+select = ["E", "F", "I"]
