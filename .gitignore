@@ -227,3 +227,6 @@ transform/logs/
 transform/.user.yml
 
 .venv-dbt/
+
+.venv-airflow/
+.airflow/
