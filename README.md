@@ -30,6 +30,39 @@ generator -> Postgres -> Debezium -> Kafka (Redpanda)
 
 Storage: Apache Iceberg on MinIO     Orchestration: Airflow
 ```
+```mermaid
+flowchart LR
+    subgraph SRC["Source"]
+        GEN["Faker generator"] --> PG[("Postgres<br/>wal_level=logical")]
+    end
+
+    subgraph STR["Streaming"]
+        DBZ["Debezium<br/>(Kafka Connect)"] --> RP["Kafka (Redpanda)<br/>topic per table"]
+    end
+
+    subgraph LH["Lakehouse: Iceberg on MinIO"]
+        BR[("Bronze<br/>raw JSON events")]
+        SV[("Silver<br/>current state")]
+        REC{"Reconcile<br/>every row"}
+        GD[("Gold<br/>SCD Type 2, facts")]
+        BR -->|"Spark MERGE by LSN"| SV
+        SV --> REC
+        REC -->|"pass: dbt on Trino"| GD
+        BR -->|"status history"| GD
+    end
+
+    PG -->|"WAL"| DBZ
+    RP -->|"Spark Structured Streaming"| BR
+    PG -.->|"compare"| REC
+    AF["Airflow"] -.->|"hourly pipeline, daily maintenance"| LH
+
+    classDef bronze fill:#8c5a2b,stroke:#5c3a1a,color:#ffffff
+    classDef silver fill:#6b7280,stroke:#4b5563,color:#ffffff
+    classDef gold fill:#a16207,stroke:#713f12,color:#ffffff
+    class BR bronze
+    class SV silver
+    class GD gold
+```
 
 ## Results
 
